@@ -1,0 +1,127 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function isTrainer() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'trainer';
+    }
+
+    function isMember() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'member';
+    }
+
+    function isOwnUser(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function isAssignedTrainerForUser(resourceData) {
+      return isTrainer() && resourceData.role == 'member' && resourceData.assignedTrainerId == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow read: if isAdmin()
+        || isOwnUser(userId)
+        || (resource != null && isAssignedTrainerForUser(resource.data));
+
+      allow list: if isAdmin()
+        || (
+          isTrainer()
+          && request.query.where('assignedTrainerId', '==', request.auth.uid)
+          && request.query.where('role', '==', 'member')
+          && (request.query.limit == null || request.query.limit <= 50)
+        );
+
+      allow create: if isAdmin()
+        || (isOwnUser(userId) && request.resource.data.uid == request.auth.uid);
+
+      allow update: if isAdmin()
+        || (
+          isOwnUser(userId)
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.assignedTrainerId == resource.data.assignedTrainerId
+          && request.resource.data.assignedTrainerName == resource.data.assignedTrainerName
+        )
+        || (
+          resource != null
+          && isAssignedTrainerForUser(resource.data)
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.assignedTrainerId == resource.data.assignedTrainerId
+          && request.resource.data.assignedTrainerName == resource.data.assignedTrainerName
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.memberUid == request.auth.uid);
+
+      allow create: if isAdmin()
+        || (
+          isTrainer()
+          && request.resource.data.createdByUid == request.auth.uid
+          && request.resource.data.createdByRole == 'trainer'
+        );
+
+      allow update, delete: if isAdmin();
+    }
+
+    match /announcements/{announcementId} {
+      allow read: if signedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /trainerChangeRequests/{requestId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.memberUid == request.auth.uid);
+
+      allow create: if isMember()
+        && request.resource.data.memberUid == request.auth.uid;
+
+      allow update, delete: if isAdmin();
+    }
+
+    match /memberReviews/{reviewId} {
+      allow read: if true;
+      allow create: if isMember()
+        && request.resource.data.memberUid == request.auth.uid
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.auth.uid == reviewId;
+      allow update, delete: if false;
+    }
+
+    match /siteContent/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /enquiries/{enquiryId} {
+      allow create: if true;
+      allow list: if isAdmin()
+        || request.query.limit <= 20;
+      allow get: if isAdmin();
+      allow update, delete: if isAdmin();
+    }
+
+    match /plans/{planId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}
